@@ -21,35 +21,22 @@
 //! }
 //! ```
 
-mod de;
-mod ser;
-
-pub use de::Deserialize;
-pub use ser::Serialize;
 use serde::{Deserializer, Serializer};
 
-// ============ Public API functions ============
-
-/// Serde `serialize_with` function to serialize bytes as base64.
-///
-/// Use with `#[serde(serialize_with = "serde_human_bytes::base64::serialize")]`
-/// or `#[serde(with = "serde_human_bytes::base64")]`.
+/// Serde `serialize_with` function emitting standard base64.
 pub fn serialize<T, S>(bytes: &T, serializer: S) -> Result<S::Ok, S::Error>
 where
-    T: ?Sized + Serialize,
+    T: ?Sized + crate::Serialize<crate::Base64>,
     S: Serializer,
 {
-    Serialize::serialize(bytes, serializer)
+    crate::Serialize::<crate::Base64>::serialize(bytes, serializer)
 }
 
-/// Serde `deserialize_with` function to deserialize bytes from base64.
-///
-/// Use with `#[serde(deserialize_with = "serde_human_bytes::base64::deserialize")]`
-/// or `#[serde(with = "serde_human_bytes::base64")]`.
+/// Serde `deserialize_with` function accepting standard base64.
 pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
 where
-    T: Deserialize<'de>,
+    T: crate::Deserialize<'de, crate::Base64>,
     D: Deserializer<'de>,
 {
-    Deserialize::deserialize(deserializer)
+    crate::Deserialize::<'de, crate::Base64>::deserialize(deserializer)
 }

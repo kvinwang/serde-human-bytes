@@ -1,4 +1,4 @@
-use crate::de::deserialize_hex;
+use crate::de::decode_str;
 use crate::ser::serialize_bytes;
 use crate::Bytes;
 use core::borrow::{Borrow, BorrowMut};
@@ -182,7 +182,7 @@ impl<const N: usize> Serialize for ByteArray<N> {
     where
         S: Serializer,
     {
-        serialize_bytes(&self.bytes, serializer)
+        serialize_bytes::<S, crate::LowerHex>(&self.bytes, serializer)
     }
 }
 
@@ -235,7 +235,7 @@ impl<'de, const N: usize> Deserialize<'de> for ByteArray<N> {
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer)?
+            decode_str::<crate::LowerHex, _>(deserializer)?
                 .try_into()
                 .map(ByteArray::new)
                 .map_err(|_| D::Error::custom("invalid length"))

@@ -11,7 +11,7 @@ use alloc::vec::Vec;
 use serde::de::{Deserialize, Deserializer, Error, SeqAccess, Visitor};
 use serde::ser::{Serialize, Serializer};
 
-use crate::de::deserialize_hex;
+use crate::de::decode_str;
 use crate::ser::serialize_bytes;
 use crate::Bytes;
 
@@ -192,7 +192,7 @@ impl Serialize for ByteBuf {
     where
         S: Serializer,
     {
-        serialize_bytes(&self.bytes, serializer)
+        serialize_bytes::<S, crate::LowerHex>(&self.bytes, serializer)
     }
 }
 
@@ -254,7 +254,7 @@ impl<'de> Deserialize<'de> for ByteBuf {
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer).map(Into::into)
+            decode_str::<crate::LowerHex, _>(deserializer).map(Into::into)
         } else {
             deserializer.deserialize_byte_buf(ByteBufVisitor)
         }

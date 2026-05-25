@@ -45,6 +45,7 @@
 pub mod base64;
 mod bytearray;
 mod bytes;
+mod codec;
 mod de;
 mod ser;
 
@@ -56,6 +57,7 @@ use serde::{Deserializer, Serializer};
 
 pub use crate::bytearray::ByteArray;
 pub use crate::bytes::Bytes;
+pub use crate::codec::{Base64, Codec, LowerHex, UpperHex};
 pub use crate::de::Deserialize;
 pub use crate::ser::Serialize;
 
@@ -118,4 +120,43 @@ where
     D: Deserializer<'de>,
 {
     Deserialize::deserialize(deserializer)
+}
+
+/// UPPERCASE hex variant of the parent module.
+///
+/// Use as `#[serde(with = "serde_human_bytes::upper")]` when the wire format
+/// requires uppercase hex (e.g. Intel SGX/TDX PCCS payloads). Identical to
+/// the parent module for non-human-readable formats (still emits a compact
+/// byte sequence) and for deserialization (still case-insensitive).
+///
+/// ```
+/// # use serde_derive::{Deserialize, Serialize};
+/// use serde::{Deserialize, Serialize};
+///
+/// #[derive(Deserialize, Serialize)]
+/// struct Identity {
+///     #[serde(with = "serde_human_bytes::upper")]
+///     mrsigner: [u8; 32],
+/// }
+/// ```
+pub mod upper {
+    use serde::{Deserializer, Serializer};
+
+    /// Serde `serialize_with` function emitting UPPERCASE hex.
+    pub fn serialize<T, S>(value: &T, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        T: ?Sized + crate::Serialize<crate::UpperHex>,
+        S: Serializer,
+    {
+        crate::Serialize::<crate::UpperHex>::serialize(value, serializer)
+    }
+
+    /// Serde `deserialize_with` function — case-insensitive hex.
+    pub fn deserialize<'de, T, D>(deserializer: D) -> Result<T, D::Error>
+    where
+        T: crate::Deserialize<'de, crate::UpperHex>,
+        D: Deserializer<'de>,
+    {
+        crate::Deserialize::<'de, crate::UpperHex>::deserialize(deserializer)
+    }
 }

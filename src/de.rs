@@ -1,68 +1,66 @@
-use crate::{ByteArray, Bytes};
+use crate::codec::{Codec, LowerHex};
+use crate::{ByteArray, ByteBuf, Bytes};
 use core::convert::TryInto;
 use core::fmt;
 use core::marker::PhantomData;
-use serde::de::{Error, Visitor};
+use serde::de::{Error, SeqAccess, Visitor};
 use serde::Deserializer;
-
-use crate::ByteBuf;
-
-use core::cmp;
 
 use alloc::borrow::Cow;
 use alloc::boxed::Box;
 use alloc::string::String;
 use alloc::vec::Vec;
 
-use serde::de::SeqAccess;
+use core::cmp;
 
-pub(crate) fn deserialize_hex<'de, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
+pub(crate) fn decode_str<'de, C, D>(deserializer: D) -> Result<Vec<u8>, D::Error>
 where
+    C: Codec,
     D: Deserializer<'de>,
 {
     let s: String = serde::Deserialize::deserialize(deserializer)?;
-    hex::decode(s).map_err(D::Error::custom)
+    C::decode(&s)
 }
 
 /// Types that can be deserialized via `#[serde(with = "serde_human_bytes")]`.
-pub trait Deserialize<'de>: Sized {
+///
+/// Parameterized by `C: Codec`. Defaults to [`LowerHex`](crate::LowerHex).
+pub trait Deserialize<'de, C: Codec = LowerHex>: Sized {
     #[allow(missing_docs)]
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>;
 }
 
-impl<'de: 'a, 'a> Deserialize<'de> for &'a [u8] {
+impl<'de: 'a, 'a, C: Codec> Deserialize<'de, C> for &'a [u8] {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            // Not supported
             Err(D::Error::custom(
                 "human readable mode is not supported for &[u8]",
             ))
         } else {
-            // serde::Deserialize for &[u8] is already optimized, so simply forward to that.
             serde::Deserialize::deserialize(deserializer)
         }
     }
 }
 
-impl<'de> Deserialize<'de> for Vec<u8> {
+impl<'de, C: Codec> Deserialize<'de, C> for Vec<u8> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer)
+            decode_str::<C, _>(deserializer)
         } else {
-            Deserialize::deserialize(deserializer).map(ByteBuf::into_vec)
+            <ByteBuf as Deserialize<'de, C>>::deserialize(deserializer).map(ByteBuf::into_vec)
         }
     }
 }
 
-impl<'de: 'a, 'a> Deserialize<'de> for &'a Bytes {
+impl<'de: 'a, 'a, C: Codec> Deserialize<'de, C> for &'a Bytes {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -72,19 +70,18 @@ impl<'de: 'a, 'a> Deserialize<'de> for &'a Bytes {
                 "human readable mode is not supported for &Bytes",
             ))
         } else {
-            // serde::Deserialize for &[u8] is already optimized, so simply forward to that.
             serde::Deserialize::deserialize(deserializer).map(Bytes::new)
         }
     }
 }
 
-impl<'de, const N: usize> Deserialize<'de> for [u8; N] {
+impl<'de, C: Codec, const N: usize> Deserialize<'de, C> for [u8; N] {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer)?
+            decode_str::<C, _>(deserializer)?
                 .try_into()
                 .map_err(|_| D::Error::custom("invalid array length"))
         } else {
@@ -94,7 +91,7 @@ impl<'de, const N: usize> Deserialize<'de> for [u8; N] {
     }
 }
 
-impl<'de, const N: usize> Deserialize<'de> for &'de [u8; N] {
+impl<'de, C: Codec, const N: usize> Deserialize<'de, C> for &'de [u8; N] {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -110,24 +107,23 @@ impl<'de, const N: usize> Deserialize<'de> for &'de [u8; N] {
     }
 }
 
-impl<'de, const N: usize> Deserialize<'de> for ByteArray<N> {
+impl<'de, C: Codec, const N: usize> Deserialize<'de, C> for ByteArray<N> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer)?
+            decode_str::<C, _>(deserializer)?
                 .try_into()
                 .map(ByteArray::new)
                 .map_err(|_| D::Error::custom("invalid array length"))
         } else {
-            // Via the serde::Deserialize impl for ByteArray.
             serde::Deserialize::deserialize(deserializer)
         }
     }
 }
 
-impl<'de: 'a, 'a, const N: usize> Deserialize<'de> for &'a ByteArray<N> {
+impl<'de: 'a, 'a, C: Codec, const N: usize> Deserialize<'de, C> for &'a ByteArray<N> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -137,27 +133,25 @@ impl<'de: 'a, 'a, const N: usize> Deserialize<'de> for &'a ByteArray<N> {
                 "human readable mode is not supported for &ByteArray<N>",
             ))
         } else {
-            // Via the serde::Deserialize impl for &ByteArray.
             serde::Deserialize::deserialize(deserializer)
         }
     }
 }
 
-impl<'de> Deserialize<'de> for ByteBuf {
+impl<'de, C: Codec> Deserialize<'de, C> for ByteBuf {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer).map(ByteBuf::from)
+            decode_str::<C, _>(deserializer).map(ByteBuf::from)
         } else {
-            // Via the serde::Deserialize impl for ByteBuf.
             serde::Deserialize::deserialize(deserializer)
         }
     }
 }
 
-impl<'de: 'a, 'a> Deserialize<'de> for Cow<'a, [u8]> {
+impl<'de: 'a, 'a, C: Codec> Deserialize<'de, C> for Cow<'a, [u8]> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
@@ -229,24 +223,24 @@ impl<'de: 'a, 'a> Deserialize<'de> for Cow<'a, [u8]> {
         }
 
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer).map(Cow::Owned)
+            decode_str::<C, _>(deserializer).map(Cow::Owned)
         } else {
             deserializer.deserialize_bytes(CowVisitor)
         }
     }
 }
 
-impl<'de: 'a, 'a> Deserialize<'de> for Cow<'a, Bytes> {
+impl<'de: 'a, 'a, C: Codec> Deserialize<'de, C> for Cow<'a, Bytes> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer)
+            decode_str::<C, _>(deserializer)
                 .map(ByteBuf::from)
                 .map(Cow::Owned)
         } else {
-            let cow: Cow<[u8]> = Deserialize::deserialize(deserializer)?;
+            let cow: Cow<[u8]> = <Cow<[u8]> as Deserialize<'de, C>>::deserialize(deserializer)?;
             match cow {
                 Cow::Borrowed(bytes) => Ok(Cow::Borrowed(Bytes::new(bytes))),
                 Cow::Owned(bytes) => Ok(Cow::Owned(ByteBuf::from(bytes))),
@@ -255,50 +249,51 @@ impl<'de: 'a, 'a> Deserialize<'de> for Cow<'a, Bytes> {
     }
 }
 
-impl<'de> Deserialize<'de> for Box<[u8]> {
+impl<'de, C: Codec> Deserialize<'de, C> for Box<[u8]> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer).map(Vec::into_boxed_slice)
+            decode_str::<C, _>(deserializer).map(Vec::into_boxed_slice)
         } else {
-            Deserialize::deserialize(deserializer).map(Vec::into_boxed_slice)
+            <Vec<u8> as Deserialize<'de, C>>::deserialize(deserializer).map(Vec::into_boxed_slice)
         }
     }
 }
 
-impl<'de> Deserialize<'de> for Box<Bytes> {
+impl<'de, C: Codec> Deserialize<'de, C> for Box<Bytes> {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
         if deserializer.is_human_readable() {
-            deserialize_hex(deserializer)
+            decode_str::<C, _>(deserializer)
                 .map(Vec::into_boxed_slice)
                 .map(Into::into)
         } else {
-            let bytes: Box<[u8]> = Deserialize::deserialize(deserializer)?;
+            let bytes: Box<[u8]> = <Box<[u8]> as Deserialize<'de, C>>::deserialize(deserializer)?;
             Ok(bytes.into())
         }
     }
 }
 
-impl<'de, T> Deserialize<'de> for Option<T>
+impl<'de, T, C: Codec> Deserialize<'de, C> for Option<T>
 where
-    T: Deserialize<'de>,
+    T: Deserialize<'de, C>,
 {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
         D: Deserializer<'de>,
     {
-        struct BytesVisitor<T> {
-            out: PhantomData<T>,
+        struct BytesVisitor<T, C> {
+            out: PhantomData<(T, C)>,
         }
 
-        impl<'de, T> Visitor<'de> for BytesVisitor<T>
+        impl<'de, T, C> Visitor<'de> for BytesVisitor<T, C>
         where
-            T: Deserialize<'de>,
+            T: Deserialize<'de, C>,
+            C: Codec,
         {
             type Value = Option<T>;
 
@@ -322,7 +317,7 @@ where
             }
         }
 
-        let visitor = BytesVisitor { out: PhantomData };
+        let visitor = BytesVisitor::<T, C> { out: PhantomData };
         deserializer.deserialize_option(visitor)
     }
 }
