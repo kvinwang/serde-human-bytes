@@ -1,108 +1,109 @@
-use crate::{ByteArray, Bytes};
+use crate::codec::{Codec, LowerHex};
+use crate::{ByteArray, ByteBuf, Bytes};
+use alloc::borrow::Cow;
+use alloc::boxed::Box;
+use alloc::vec::Vec;
 use serde::Serializer;
 
-use crate::ByteBuf;
-
-use alloc::borrow::Cow;
-
-use alloc::boxed::Box;
-
-use alloc::vec::Vec;
-
-pub(crate) fn serialize_bytes<S>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
+pub(crate) fn serialize_bytes<S, C>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error>
 where
     S: Serializer,
+    C: Codec,
 {
     if serializer.is_human_readable() {
-        serializer.serialize_str(&hex::encode(bytes))
+        serializer.serialize_str(&C::encode(bytes))
     } else {
         serializer.serialize_bytes(bytes)
     }
 }
 
 /// Types that can be serialized via `#[serde(with = "serde_human_bytes")]`.
-pub trait Serialize {
+///
+/// Parameterized by `C: Codec` — the encoding strategy used in human-readable
+/// mode. Defaults to [`LowerHex`](crate::LowerHex) for source-compatibility
+/// with the original (un-parameterized) trait.
+pub trait Serialize<C: Codec = LowerHex> {
     #[allow(missing_docs)]
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer;
 }
 
-impl Serialize for [u8] {
+impl<C: Codec> Serialize<C> for [u8] {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(self, serializer)
+        serialize_bytes::<S, C>(self, serializer)
     }
 }
 
-impl Serialize for Vec<u8> {
+impl<C: Codec> Serialize<C> for Vec<u8> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(self, serializer)
+        serialize_bytes::<S, C>(self, serializer)
     }
 }
 
-impl Serialize for Bytes {
+impl<C: Codec> Serialize<C> for Bytes {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(self, serializer)
+        serialize_bytes::<S, C>(self, serializer)
     }
 }
 
-impl<const N: usize> Serialize for [u8; N] {
+impl<C: Codec, const N: usize> Serialize<C> for [u8; N] {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(self, serializer)
+        serialize_bytes::<S, C>(self, serializer)
     }
 }
 
-impl<const N: usize> Serialize for ByteArray<N> {
+impl<C: Codec, const N: usize> Serialize<C> for ByteArray<N> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(&**self, serializer)
+        serialize_bytes::<S, C>(&**self, serializer)
     }
 }
 
-impl Serialize for ByteBuf {
+impl<C: Codec> Serialize<C> for ByteBuf {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(self, serializer)
+        serialize_bytes::<S, C>(self, serializer)
     }
 }
 
-impl<'a> Serialize for Cow<'a, [u8]> {
+impl<'a, C: Codec> Serialize<C> for Cow<'a, [u8]> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(self, serializer)
+        serialize_bytes::<S, C>(self, serializer)
     }
 }
 
-impl<'a> Serialize for Cow<'a, Bytes> {
+impl<'a, C: Codec> Serialize<C> for Cow<'a, Bytes> {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        serialize_bytes(self, serializer)
+        serialize_bytes::<S, C>(self, serializer)
     }
 }
 
-impl<T> Serialize for &T
+impl<T, C: Codec> Serialize<C> for &T
 where
-    T: ?Sized + Serialize,
+    T: ?Sized + Serialize<C>,
 {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -112,9 +113,9 @@ where
     }
 }
 
-impl<T> Serialize for Box<T>
+impl<T, C: Codec> Serialize<C> for Box<T>
 where
-    T: ?Sized + Serialize,
+    T: ?Sized + Serialize<C>,
 {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
@@ -124,19 +125,20 @@ where
     }
 }
 
-impl<T> Serialize for Option<T>
+impl<T, C: Codec> Serialize<C> for Option<T>
 where
-    T: Serialize,
+    T: Serialize<C>,
 {
     fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
     where
         S: Serializer,
     {
-        struct AsBytes<T>(T);
+        struct AsBytes<T, C>(T, core::marker::PhantomData<C>);
 
-        impl<T> serde::Serialize for AsBytes<T>
+        impl<T, C> serde::Serialize for AsBytes<&T, C>
         where
-            T: Serialize,
+            T: ?Sized + Serialize<C>,
+            C: Codec,
         {
             fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
             where
@@ -147,7 +149,7 @@ where
         }
 
         match self {
-            Some(b) => serializer.serialize_some(&AsBytes(b)),
+            Some(b) => serializer.serialize_some(&AsBytes::<&T, C>(b, core::marker::PhantomData)),
             None => serializer.serialize_none(),
         }
     }

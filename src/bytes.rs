@@ -158,7 +158,7 @@ impl Serialize for Bytes {
     where
         S: Serializer,
     {
-        serialize_bytes(&self.bytes, serializer)
+        serialize_bytes::<S, crate::LowerHex>(&self.bytes, serializer)
     }
 }
 

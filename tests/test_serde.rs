@@ -204,3 +204,118 @@ fn test_base64_array_compact() {
         ],
     );
 }
+
+// ============ `upper` module tests ============
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct UpperArray {
+    #[serde(with = "serde_human_bytes::upper")]
+    data: [u8; 3],
+}
+
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
+struct UpperVec {
+    #[serde(with = "serde_human_bytes::upper")]
+    data: Vec<u8>,
+}
+
+#[test]
+fn test_upper_array_readable_is_uppercase() {
+    // 0xAB 0xCD 0xEF -> "ABCDEF" (already uppercase), but use mixed bytes to
+    // catch any accidental lowercase: 0xab 0xcd 0xef serializes to "ABCDEF".
+    let example = UpperArray {
+        data: [0xab, 0xcd, 0xef],
+    }
+    .readable();
+    assert_tokens(
+        &example,
+        &[
+            Token::Struct {
+                name: "UpperArray",
+                len: 1,
+            },
+            Token::Str("data"),
+            Token::Str("ABCDEF"),
+            Token::StructEnd,
+        ],
+    );
+}
+
+#[test]
+fn test_upper_vec_readable_is_uppercase() {
+    let example = UpperVec {
+        data: vec![0x8c, 0x4f, 0x57],
+    }
+    .readable();
+    assert_tokens(
+        &example,
+        &[
+            Token::Struct {
+                name: "UpperVec",
+                len: 1,
+            },
+            Token::Str("data"),
+            Token::Str("8C4F57"),
+            Token::StructEnd,
+        ],
+    );
+}
+
+#[test]
+fn test_upper_decode_accepts_mixed_case() {
+    // Verify the decoder is case-insensitive — same module accepts lower,
+    // upper, and mixed-case hex on input.
+    for hex in ["abcdef", "ABCDEF", "AbCdEf"] {
+        let expected = UpperArray {
+            data: [0xab, 0xcd, 0xef],
+        }
+        .readable();
+        assert_de_tokens(
+            &expected,
+            &[
+                Token::Struct {
+                    name: "UpperArray",
+                    len: 1,
+                },
+                Token::Str("data"),
+                Token::Str(hex),
+                Token::StructEnd,
+            ],
+        );
+    }
+}
+
+#[test]
+fn test_upper_compact_emits_binary() {
+    // For non-human-readable formats, `upper` must still emit a compact byte
+    // sequence — the case toggle only affects human-readable output.
+    let example = UpperArray {
+        data: [0x41, 0x42, 0x43],
+    }
+    .compact();
+    assert_ser_tokens(
+        &example,
+        &[
+            Token::Struct {
+                name: "UpperArray",
+                len: 1,
+            },
+            Token::Str("data"),
+            Token::Bytes(b"ABC"),
+            Token::StructEnd,
+        ],
+    );
+}
+
+#[test]
+fn test_upper_bincode_roundtrip() {
+    // End-to-end check against a real non-human-readable format.
+    let original = UpperArray {
+        data: [0x8c, 0x4f, 0x57],
+    };
+    let bytes = bincode::serialize(&original).unwrap();
+    // bincode emits a length prefix + raw bytes for `Token::Bytes`.
+    assert!(bytes.windows(3).any(|w| w == [0x8c, 0x4f, 0x57]));
+    let decoded: UpperArray = bincode::deserialize(&bytes).unwrap();
+    assert_eq!(original, decoded);
+}
